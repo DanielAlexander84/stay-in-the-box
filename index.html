@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Stay in the Box</title>
+<meta name="claude:search" content="An interactive guitar fretboard trainer for improvising over chord changes without leaving one hand position. Type or paste a song's chords, pick a home box on the neck, and colored dots show which notes are the root, 3rd, 5th and 7th of the current chord, with rings marking where to land on the next chord. Includes five practice levels, pentatonic position overlays (positions 1 to 5), a metronome with a chord pad, a collapsible scale reference neck showing major and minor pentatonics and the key's scale with interval labels, a focus mode that shows only the neck, a piano keyboard view with hand shapes, finger numbers and smooth inversions, guitar chord shape diagrams with up to five CAGED options per chord and a whole-song chord sheet, interval or note-name labels that can be switched off, and saved songs that remember your chord shapes and sync across devices. Works like a chord-tone or guide-tone visualizer.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+</head>
+<body>
+<main class="band"><div class="wrap">
+  <div class="head">
+    <div><h1>Stay in the box</h1><p>Keep your hand in one position. Every note under your fingers changes job when the chord changes. Learn the new jobs one level at a time.</p></div>
+    <div class="lvwrap">
+      <div class="lvtop">
+        <div class="lv" role="group" aria-label="Practice level" id="lv">
+          <button data-l="1" aria-pressed="false">1</button><button data-l="2" aria-pressed="false">2</button><button data-l="3" aria-pressed="false">3</button><button data-l="4" aria-pressed="false">4</button><button data-l="5" aria-pressed="false">5</button>
+        </div>
+        <button class="btn" id="focus" aria-pressed="false" title="Hide everything but the neck (F)">Focus</button>
+      </div>
+      <p class="lvd" id="lvd"></p>
+    </div>
+  </div>
+  <div class="tool">
+    <section aria-label="Fretboard">
+      <div class="now">
+        <span class="big" id="cur">G</span>
+        <span class="nx">next <b id="nxt">C</b> <span id="left"></span></span>
+        <span class="beats" id="beats"></span>
+        <div class="tp">
+          <button class="btn" id="prev" aria-label="Previous chord">&#9664;</button>
+          <button class="btn main" id="play">Play</button>
+          <button class="btn" id="next" aria-label="Next chord">&#9654;</button>
+          <div class="tg"><label for="bpm">bpm</label><span class="stp"><button type="button" data-k="bpm" data-d="-5" aria-label="Slower by 5 bpm">&#8722;</button><input class="num" id="bpm" type="number" inputmode="numeric" min="30" max="240" step="1"><button type="button" data-k="bpm" data-d="5" aria-label="Faster by 5 bpm">+</button></span></div>
+          <div class="tg"><label for="bpb">beats per chord</label><span class="stp"><button type="button" data-k="bpb" data-d="-1" aria-label="One beat less per chord">&#8722;</button><input class="num" id="bpb" type="number" inputmode="numeric" min="1" max="16" step="1"><button type="button" data-k="bpb" data-d="1" aria-label="One beat more per chord">+</button></span></div>
+          <label class="tg"><input type="checkbox" id="click"> click</label>
+          <label class="tg"><input type="checkbox" id="pad"> chord pad</label>
+        </div>
+      </div>
+      <div class="fig" id="neckfig"><svg id="neck" role="img" aria-label="Guitar neck showing chord tones in your box"></svg></div>
+      <div class="legend">
+        <label class="lbsel" for="labels">Labels <select id="labels"><option value="deg">intervals</option><option value="note">note names</option><option value="none">none</option></select></label>
+        <span><i style="background:var(--bone)"></i>root</span><span><i style="background:var(--pink)"></i>3rd</span><span><i style="background:var(--cyan)"></i>5th</span><span><i style="background:var(--amber)"></i>7th or 6th</span><span><i style="background:var(--violet)"></i>9, 11</span>
+        <span><i style="border:2px dashed var(--pink)"></i>next chord target</span><span><i style="border:2px solid var(--pink);box-shadow:inset 0 0 0 3px var(--bone)"></i>common tone, stay put</span>
+      </div>
+      <div class="strip" id="strip"></div>
+      <p class="stripn" id="stripn"></p>      <div class="shp" id="shp" role="group" aria-label="Chord shape">
+        <div class="dgw"><svg id="dg0" viewBox="0 0 120 152" role="img"></svg></div>
+        <div>
+          <div class="shtop"><b id="shName"></b><span id="shForm"></span></div>
+          <div class="shopts" id="shOpts" role="group" aria-label="Shape options"></div>
+          <p class="hint" id="shNote" style="margin:0 0 6px"></p>
+          <div class="shfoot">
+            <label class="lbsel" for="shDef">Default <select id="shDef"><option value="easy">easiest</option><option value="box">nearest my box</option></select></label>
+            <button class="linkb" id="shReset" type="button">Back to default</button>
+          </div>
+        </div>
+        <div class="shnext dgw"><span id="shNextL">next</span><svg id="dg1" viewBox="0 0 120 152" role="img"></svg></div>
+      </div>
+      <div class="cards">
+        <div class="card"><h3>Targets in your box</h3><div id="land"></div></div>
+        <div class="card"><h3 id="mvh">How the notes move</h3><ul class="mv" id="moves"></ul><p class="empty" style="font-size:13px;margin-top:8px">1 fret on the same string = 1 half step.</p></div>
+      </div>      <details class="scl" id="sheet">
+        <summary>Song chord shapes <small>your picked shape for every chord, tap one to jump there</small></summary>
+        <div class="sclb"><div class="sheet" id="sheetGrid"></div></div>
+      </details>
+      <details class="scl" id="scl">
+        <summary>Scale reference <small>pentatonics and the key's scale, with intervals</small></summary>
+        <div class="sclb">
+          <div class="sct" role="group" aria-label="Scales to show">
+            <button class="pill" data-sc="maj" aria-pressed="false"><i style="background:#5ec2ff"></i>Major pentatonic</button>
+            <button class="pill" data-sc="min" aria-pressed="false"><i style="background:#ff7a59"></i>Minor pentatonic</button>
+            <button class="pill" data-sc="full" aria-pressed="false"><i style="background:#9b7cf6"></i>Key scale</button>
+            <label for="scRoot">Root <select id="scRoot"><option value="key">key tonic</option><option value="chord">current chord</option></select></label>
+            <label for="scLab">Labels <select id="scLab"><option value="deg">intervals</option><option value="note">note names</option><option value="none">none</option></select></label>
+          </div>
+          <div class="posrow">
+            <span class="posl">Positions</span>
+            <div class="posb" id="posb" role="group" aria-label="Pentatonic position"></div>
+          </div>
+          <p class="hint posnote" id="posInfo"></p>
+          <div class="fig" id="sfig"><svg id="scsvg" role="img" aria-label="Guitar neck showing the selected scales"></svg></div>
+          <div class="legend"><span><i style="background:#5ec2ff"></i>major pentatonic only</span><span><i style="background:#ff7a59"></i>minor pentatonic only</span><span><i style="background:#efe7da"></i>in both</span><span><i style="background:#9b7cf6"></i>key scale only</span><span><i style="background:#efe7da;box-shadow:0 0 0 2px var(--bg),0 0 0 4px #ff2e7e"></i>root</span></div>
+          <div class="frm" id="frm"></div>
+        </div>
+      </details>
+    </section>
+    <aside class="side" aria-label="Song and box settings">
+      <div class="card">
+        <h3>Song</h3>
+        <label class="f" for="preset">Start from a progression</label>
+        <select id="preset"></select>
+        <label class="f" for="prog">Chords</label>
+        <textarea id="prog" spellcheck="false"></textarea>
+        <p class="hint">Paste a whole chord chart. Lyric lines and info lines like "Tuning:" are skipped. Repeat a chord name to hold it longer, % repeats the last one.</p>
+        <p class="hint" id="parsed"></p>
+        <div class="btns" style="flex-wrap:nowrap"><input type="text" id="songName" placeholder="Song name" aria-label="Song name"><button class="btn" id="save">Save</button></div>
+        <div class="songs" id="songs"></div>
+        <p class="sync" id="syncInfo"><i></i><span>Saved in this browser only.</span></p>
+      </div>
+      <div class="card">
+        <h3>Key</h3>
+        <div class="two">
+          <div><label class="f" for="tonic">Tonic</label><select id="tonic"><option value="0">C</option><option value="1">C# / Db</option><option value="2">D</option><option value="3">Eb / D#</option><option value="4">E</option><option value="5">F</option><option value="6">F# / Gb</option><option value="7">G</option><option value="8">G# / Ab</option><option value="9">A</option><option value="10">Bb / A#</option><option value="11">B</option></select></div>
+          <div><label class="f" for="mode">Scale</label><select id="mode"><option value="major">major</option><option value="minor">minor</option><option value="mixolydian">mixolydian</option><option value="dorian">dorian</option></select></div>
+        </div>
+        <div class="btns"><button class="btn" id="guess">Guess key from chords</button></div>
+      </div>
+      <div class="card">
+        <h3>Your box</h3>
+        <label class="f" for="start">Starts at fret <span id="startVal"></span></label>
+        <input type="range" id="start" min="0" max="11">
+        <div class="two">
+          <div><label class="f" for="span">Width</label><select id="span"><option value="4">4 frets</option><option value="5">5 frets</option><option value="6">6 frets</option></select></div>
+        </div>
+        <div class="btns"><button class="btn" id="suggest">Box at the key's root</button><button class="btn" id="shuffle">Shuffle box</button></div>
+        <label class="tg" style="margin-top:10px"><input type="checkbox" id="showNext"> show next chord's targets</label>
+        <label class="tg" style="margin-top:6px"><input type="checkbox" id="neckView"> show whole neck (wide screens)</label>
+      </div>
+    </aside>
+  </div>
+</div></main>
+<section class="band keys"><div class="wrap">
+  <div><h2>Same jobs on the keys</h2><p id="kp"></p><label class="lbsel" for="kmode" style="margin-top:12px">Show <select id="kmode"><option value="hands">hand shapes</option><option value="tones">chord tones</option></select></label></div>
+  <div><div id="kfig"><svg id="keysvg" role="img" aria-label="Keyboard showing the current chord"></svg></div><p class="hint" id="khint" style="margin-top:8px"></p></div>
+</div></section>
+<section class="band ladder"><div class="wrap">
+  <div>
+    <h2>The ladder</h2>
+    <ol class="steps">
+      <li><span class="n" style="background:var(--pink)">1</span><div><h3>Land the 3rd</h3><p>Loop two chords. Play anything you like, but on beat 1 of every change, hit the pink dot closest to your hand.</p><p class="done">Done when: 8 changes in a row at 70 bpm without looking.</p></div></li>
+      <li><span class="n" style="background:var(--cyan)">2</span><div><h3>Outline the triad</h3><p>One note per beat, only roots, 3rds and 5ths. On the change, move to the nearest dot of the new chord.</p><p class="done">Done when: you never jump more than 2 frets on a change.</p></div></li>
+      <li><span class="n" style="background:var(--amber)">3</span><div><h3>Guide tones</h3><p>Play only 3rds and 7ths, one per chord, always the nearest one. You'll hear the changes even with no backing.</p><p class="done">Done when: you can play a guide-tone line through a whole song.</p></div></li>
+      <li><span class="n" style="background:var(--violet)">4</span><div><h3>Connect the dots</h3><p>Fill the gaps with the grey scale notes and approach each target from one fret below. This is where licks start to happen.</p><p class="done">Done when: every phrase lands on a chord tone at the change.</p></div></li>
+      <li><span class="n" style="background:#4a3a52">5</span><div><h3>Move the box</h3><p>Shuffle to a new position and repeat levels 1 to 3 with the same song. This is how the neck stops being a set of separate boxes.</p><p class="done">Done when: levels 1 to 3 work in three different boxes.</p></div></li>
+    </ol>
+  </div>
+  <div>
+    <h2>Using it with a song</h2>
+    <ol class="how">
+      <li>Copy the chord chart from Ultimate Guitar or wherever, and paste the whole thing. Words are skipped.</li>
+      <li>Press <b>Guess key</b>, then <b>Box at the key's root</b>, or keep your favourite box.</li>
+      <li>Play the record and step through the chords with the arrow keys (&#8592; &#8594;) as you hear them change. Space starts and stops the built-in click and pad.</li>
+      <li>Start at level 1 even if the song is easy. One target per chord is the whole job.</li>
+      <li>Under the chord strip, tap a shape for each chord, or press [ and ] to flip through them. "Nearest my box" picks the shape that sits in your box.</li>
+      <li>Save the song so it's here next time, along with its key, box and chord shapes.</li>
+    </ol>
+    <p class="note">The play button can't sync to a recording. With a record, step by ear. With the click and pad, set beats per chord to match the chart (usually 4).</p>
+  </div>
+</div></section>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>
