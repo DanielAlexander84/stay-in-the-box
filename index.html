@@ -3,19 +3,23 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Stay in the Box</title>
-<meta name="claude:search" content="An interactive guitar fretboard trainer for improvising over chord changes without leaving one hand position. Type or paste a song's chords, pick a home box on the neck, and colored dots show which notes are the root, 3rd, 5th and 7th of the current chord, with rings marking where to land on the next chord. Includes five practice levels, pentatonic position overlays (positions 1 to 5), a metronome with a chord pad, a collapsible scale reference neck showing major and minor pentatonics and the key's scale with interval labels, a focus mode that shows only the neck, a piano keyboard view with hand shapes, finger numbers and smooth inversions, guitar chord shape diagrams with up to five CAGED options per chord and a whole-song chord sheet, interval or note-name labels that can be switched off, and saved songs that remember your chord shapes and sync across devices. Works like a chord-tone or guide-tone visualizer.">
+<meta name="claude:search" content="Guitar practice cards with a 5-minute timer, and an interactive fretboard trainer. Opens on one short practice card (barre chord changes, CAGED forms, landing notes), sets up the chords, box and tempo with one tap, and fills one of three boxes per session. The trainer is for improvising over chord changes without leaving one hand position. Type or paste a song's chords, pick a home box on the neck, and colored dots show which notes are the root, 3rd, 5th and 7th of the current chord, with rings marking where to land on the next chord. Includes five practice levels, pentatonic position overlays (positions 1 to 5), a metronome with a chord pad, a collapsible scale reference neck showing major and minor pentatonics and the key's scale with interval labels, a focus mode that shows only the neck, a piano keyboard view with hand shapes, finger numbers and smooth inversions, guitar chord shape diagrams with up to five CAGED options per chord and a whole-song chord sheet, interval or note-name labels that can be switched off, and saved songs that remember your chord shapes and sync across devices. Works like a chord-tone or guide-tone visualizer.">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 </head>
-<body>
+<body data-screen="home">
+<section id="home" aria-label="Today's card"></section>
+<div class="runbar" id="runbar"></div>
+<section class="runtext" id="runtext" aria-label="Your card"></section>
 <main class="band"><div class="wrap">
   <div class="head">
-    <div><h1>Stay in the box</h1><p>Keep your hand in one position. Every note under your fingers changes job when the chord changes. Learn the new jobs one level at a time.</p></div>
+    <div><h1 tabindex="-1">Stay in the box</h1><p>Keep your hand in one position. Every note under your fingers changes job when the chord changes. Learn the new jobs one level at a time.</p></div>
     <div class="lvwrap">
       <div class="lvtop">
         <div class="lv" role="group" aria-label="Practice level" id="lv">
           <button data-l="1" aria-pressed="false">1</button><button data-l="2" aria-pressed="false">2</button><button data-l="3" aria-pressed="false">3</button><button data-l="4" aria-pressed="false">4</button><button data-l="5" aria-pressed="false">5</button>
         </div>
+        <button class="btn" id="toCards">Cards</button>
         <button class="btn" id="focus" aria-pressed="false" title="Hide everything but the neck (F)">Focus</button>
       </div>
       <p class="lvd" id="lvd"></p>

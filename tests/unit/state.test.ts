@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { applyPrefs, cleanSong, defaultState, loadState, prefsBody, saveState, songDoc, songId, STORAGE_KEY } from '../../src/state';
+import { defaultPractice, newSession, record } from '../../src/cards';
+import { applyPrefs, boardOf, cleanSong, defaultState, loadState, prefsBody, saveState, songDoc, songId, STORAGE_KEY } from '../../src/state';
 
 const memStore = (init: Record<string, string> = {}) => {
   const m = new Map(Object.entries(init));
@@ -14,11 +15,24 @@ describe('loadState', () => {
     const S = loadState(memStore({ [STORAGE_KEY]: JSON.stringify({ tonic: 40, mode: 'phrygian', span: 9, level: 0, labels: 'x', bpm: 5, shapes: { C: 'bad', G: 'E@3' }, kmode: 'z', sc: 'no' }) }));
     expect(S).toMatchObject({ tonic: 11, mode: 'major', span: 6, level: 1, labels: 'deg', bpm: 30, shapes: { G: 'E@3' }, kmode: 'hands', sc: { maj: true, min: true, full: false } });
   });
+  it('falls back to a fresh deck and no session when card data is broken', () => {
+    const S = loadState(memStore({ [STORAGE_KEY]: JSON.stringify({ practice: 'x', session: { card: 'nope', base: 0, since: null } }) }));
+    expect(S.practice).toEqual(defaultPractice());
+    expect(S.session).toBeNull();
+  });
+  it('loads data saved before cards existed', () => {
+    const S = loadState(memStore({ [STORAGE_KEY]: JSON.stringify({ chordsText: 'Em Am', songs: [{ id: 'a', name: 'A', chords: 'G' }] }) }));
+    expect(S.chordsText).toBe('Em Am');
+    expect(S.songs).toHaveLength(1);
+    expect(S.practice).toEqual(defaultPractice());
+  });
   it('round-trips through saveState', () => {
     const st = memStore(), S = defaultState();
     S.chordsText = 'Am F C G';
     S.shapes = { F: 'open' };
     S.songs = [cleanSong('x', { name: 'X', chords: 'G' })];
+    S.practice = record(S.practice, 'e7-f', 'g', 64);
+    S.session = newSession('e7-f', Date.now() - 1000);
     saveState(st, S);
     expect(loadState(st)).toEqual({ ...S });
   });
@@ -47,6 +61,8 @@ describe('prefsBody', () => {
     expect(b.shapes).toEqual([['D/F#', 'A@5']]);
     expect(b).not.toHaveProperty('songs');
     expect(b).not.toHaveProperty('idx');
+    expect(b).not.toHaveProperty('practice');
+    expect(b).not.toHaveProperty('session');
   });
 });
 
@@ -64,4 +80,11 @@ describe('songs', () => {
     expect(songId('I Sat by the Ocean!')).toBe('i-sat-by-the-ocean');
     expect(songId('???')).toMatch(/^song-\d+$/);
   });
+});
+
+it('boardOf copies only what a card borrows', () => {
+  const S = defaultState(), b = boardOf(S);
+  expect(b).toMatchObject({ chordsText: 'G C', bpm: 70, start: 2 });
+  expect(b).not.toHaveProperty('songs');
+  expect(b).not.toHaveProperty('practice');
 });

@@ -1,3 +1,4 @@
+import { cleanPractice, practiceDoc } from './cards';
 import { applyPrefs, cleanSong, MIGRATED_KEY, prefsBody, songDoc, songId, type Song, type State } from './state';
 
 /** The slice of the claude.ai artifact database API this app uses. */
@@ -23,28 +24,36 @@ export const SYNC_TEXT: Record<SyncMode, string> = {
   local: 'Saved in this browser only.',
   loading: 'Connecting to sync…',
   slow: 'Sync is slow to answer. Showing what this browser has.',
-  ok: 'Songs and settings sync to your claude.ai account.',
+  ok: 'Songs, cards and settings sync to your claude.ai account.',
   err: 'Sync is unavailable. Saving in this browser only.',
 };
 
 interface Hooks {
   state: () => State;
+  /** The state to save, when that differs from what's on screen (a running card borrows the fretboard). */
+  saved?: () => State;
   status: (m: SyncMode) => void;
   /** Songs arrived from the db. */
   songs: () => void;
+  /** Settings are about to be copied into the state. */
+  beforePrefs?: () => void;
   /** Settings arrived from the db on first load. */
   prefs: () => void;
+  /** Newer card progress arrived from another device. */
+  practice?: () => void;
   store: Pick<Storage, 'getItem' | 'setItem'> | null;
 }
 
 /**
- * Keeps songs (one doc each in "songs") and settings ("prefs/main") in the artifact db, private to the owner.
+ * Keeps songs (one doc each in "songs"), settings ("prefs/main") and card progress ("prefs/practice") in the artifact db,
+ * private to the owner. Card progress has its own live doc so an old tab can't overwrite boxes filled on another device.
  * Without a db (opened outside claude.ai, or offline) everything stays in localStorage.
  */
 export class Sync {
   db: Db | null = null;
   mode: SyncMode = 'local';
   private prefsFirm = false;
+  private practiceFirm = false;
   private lastPrefs = '';
   private prefTimer: ReturnType<typeof setTimeout> | undefined;
   private writing = false;
@@ -81,10 +90,20 @@ export class Sync {
       this.prefsFirm = true;
       if (snap.exists) {
         const S = this.h.state();
+        this.h.beforePrefs?.();
         applyPrefs(S, snap.data() || {});
         this.lastPrefs = JSON.stringify(prefsBody(S));
         this.h.prefs();
       } else void this.flush();
+    }, () => {});
+    db.doc('prefs/practice').onSnapshot((snap) => {
+      if (snap.metadata.fromCache) return;
+      const S = this.h.state(), first = !this.practiceFirm;
+      const there = snap.exists ? cleanPractice(snap.data()) : null;
+      this.practiceFirm = true;
+      if (there && there.updated > S.practice.updated) { S.practice = there; this.h.practice?.(); }
+      // Progress made before sync connected goes up once. Later changes are saved as they happen.
+      else if (first && S.practice.updated > (there?.updated ?? 0)) this.savePractice();
     }, () => {});
   }
 
@@ -97,7 +116,7 @@ export class Sync {
 
   async flush(): Promise<void> {
     if (!this.db) return;
-    const body = prefsBody(this.h.state());
+    const body = prefsBody((this.h.saved ?? this.h.state)());
     const js = JSON.stringify(body);
     if (js === this.lastPrefs) return;
     if (this.writing) { this.again = true; return; }
@@ -110,6 +129,11 @@ export class Sync {
     }
     this.writing = false;
     if (this.again) { this.again = false; void this.flush(); }
+  }
+
+  savePractice(): void {
+    if (!this.db || !this.practiceFirm) return;
+    this.db.doc('prefs/practice').set(practiceDoc(this.h.state().practice)).catch(() => this.setMode('err'));
   }
 
   saveSong(s: Song): boolean {
