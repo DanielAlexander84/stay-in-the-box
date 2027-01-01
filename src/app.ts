@@ -1,5 +1,5 @@
 import { Audio } from './audio';
-import { boardFor, cardById, clockText, newSession, pause, record, repeat, restart, resume, retire, roundDone, swap, timeUp, touch, type Mark, type Practice } from './cards';
+import { boardFor, cardById, clockMoved, clockText, newSession, noteChange, pause, playedFrom, progressOf, record, repeat, restart, resume, retire, roundDone, sameSession, swap, timeUp, touch, type Mark, type NewChange, type Practice, type Session } from './cards';
 import { LEVEL_TEXT, PRESETS } from './content';
 import { $, esc } from './dom';
 import { nextChange, parseChart, type Chord, type Level } from './music/chords';
@@ -10,11 +10,11 @@ import { handChain, type HandShape } from './music/voicing';
 import { KEYS_INTRO, handsUi, tonesKeysSvg } from './render/keys';
 import { neckSvg } from './render/neck';
 import { beatsHtml, panelsHtml, songsHtml, stripHtml } from './render/panels';
-import { homeHtml, runBarHtml, runTextHtml, type RunMode } from './render/practice';
+import { boxOf, cardShapes, homeHtml, runBarHtml, runTextHtml, type RunMode } from './render/practice';
 import { formulasHtml, positionUi, scalesSvg } from './render/scales';
 import { diagramLabel, diagramSvg, optionsHtml, pickFor, shapeNotes, sheetHtml } from './render/shapes';
 import type { View } from './render/view';
-import { boardOf, loadState, saveState, songId, type Board, type LabelMode, type Song, type State } from './state';
+import { boardOf, loadCards, loadState, saveState, songId, STORAGE_KEY, type Board, type LabelMode, type Song, type State } from './state';
 import { Sync, SYNC_TEXT, type SyncMode } from './sync';
 
 const store = (() => { try { return window.localStorage; } catch { return null; } })();
@@ -36,8 +36,28 @@ export function startApp(): void {
 
   /** The player's own fretboard, put aside while a card uses the neck. Saving always writes this one. */
   let own: Board | null = null;
+  /** The running card's fretboard, kept safe while synced settings are copied in. */
+  let held: Board | null = null;
   const saved = (): State => (own ? { ...S, ...own } : S);
-  const persist = () => saveState(store, saved());
+  /** Takes over card progress another tab of this browser saved since. */
+  function adopt(p: Practice, u: State['unsynced']): boolean {
+    if (p.updated <= S.practice.updated) return false;
+    S.practice = p;
+    S.unsynced = u;
+    undo = null;
+    return true;
+  }
+  /** The session this tab ended last, so saving removes that one and not a card running in another tab. */
+  let ended: Session | null = null;
+  /** On while several changes belong in one save, so another tab never sees half of them. */
+  let holding = false;
+  function persist() {
+    if (holding) return;
+    const there = loadCards(store);
+    if (there) adopt(there.practice, there.unsynced);
+    const other = there && !sameSession(there.session, ended) ? there.session : null;
+    saveState(store, { ...saved(), session: S.session ?? other });
+  }
 
   const sync = new Sync({
     state: () => S,
@@ -45,15 +65,21 @@ export function startApp(): void {
     store,
     status: setSyncText,
     songs: () => { renderSongs(); persist(); },
-    beforePrefs: () => { if (own) Object.assign(S, own); },
-    prefs: () => { if (own && S.session) borrowNeck(); readBoard(); openDetails(); all(); },
+    beforePrefs: () => { if (own) { held = boardOf(S); Object.assign(S, own); } },
+    prefs: () => { if (held) { own = boardOf(S); Object.assign(S, held); held = null; } readBoard(); openDetails(); all(); },
     practice: () => { undo = null; persist(); if (screen === 'home') renderHome(); },
+    practiceSaved: () => persist(),
   });
 
   function setSyncText(m: SyncMode) {
     const el = $('#syncInfo');
     el.className = 'sync' + (m === 'ok' ? ' ok' : m === 'slow' || m === 'err' ? ' warn' : '');
     el.querySelector('span')!.textContent = SYNC_TEXT[m];
+    // The card screen only mentions sync when there is something to know.
+    const quiet = m === 'ok' || m === 'local', hs = $('#homeSync');
+    hs.className = 'sync homesync' + (m === 'loading' || quiet ? '' : ' warn');
+    hs.hidden = quiet;
+    hs.querySelector('span')!.textContent = quiet ? '' : SYNC_TEXT[m];
   }
   const save = () => { persist(); sync.schedulePrefs(); };
   /** Re-read the chart after the whole fretboard setup changed. */
@@ -196,6 +222,8 @@ export function startApp(): void {
     if (beat === 0 && S.pad) audio.pad(cur(), (S.bpb * 60) / S.bpm);
     if (S.click) audio.click(beat === 0);
     beats();
+    // After a sleeping tab, carry on from here instead of playing every missed beat at once.
+    if (performance.now() - due > 60000 / S.bpm) due = performance.now();
     due += 60000 / S.bpm;
     timer = setTimeout(() => {
       beat++;
@@ -227,7 +255,7 @@ export function startApp(): void {
 
   type Screen = 'home' | 'run' | 'board';
   let screen: Screen = 'home';
-  let asking = false, chimed = false, flash = '', undo: Practice | null = null;
+  let asking = false, chimed = false, flash = '', undo: { was: Practice; id: string } | null = null;
   let ticker: ReturnType<typeof setInterval> | undefined;
   const home = $('#home'), bar = $('#runbar');
 
@@ -236,7 +264,14 @@ export function startApp(): void {
     document.body.dataset.screen = s;
     window.scrollTo(0, 0);
   }
-  function renderHome() { home.innerHTML = homeHtml(S.practice, flash, !!undo); }
+  /** Redraws the card screen and keeps the keyboard where it was. */
+  function renderHome() {
+    const a = home.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.a : undefined;
+    home.innerHTML = homeHtml(S.practice, flash, !!undo);
+    if (a) home.querySelector<HTMLElement>(`[data-a="${a}"]`)?.focus({ preventScroll: true });
+  }
+  /** For screen readers: this element is always there, so new text in it is read out. */
+  const say = (t: string) => { $('#say').textContent = t; };
   /** Opens the card screen. Focus goes to the title so keys and screen readers follow. */
   function goHome(msg = '') {
     if (playing) toggle();
@@ -244,15 +279,30 @@ export function startApp(): void {
     if (!msg) undo = null;
     show('home');
     renderHome();
+    say(msg);
     home.querySelector<HTMLElement>('h1')?.focus({ preventScroll: true });
   }
-  /** Saves a change to the deck and keeps the old version for one undo. */
-  function setPractice(p: Practice, keepUndo = true) {
-    undo = keepUndo ? S.practice : null;
-    S.practice = touch(p, Date.now());
+  /** Saves a change to the deck, and remembers it until the synced copy has it. undoId keeps the old version for one undo of that card. */
+  function change(next: (p: Practice) => Practice, c: NewChange, undoId = '') {
+    const there = loadCards(store);
+    if (there) adopt(there.practice, there.unsynced);
+    const was = S.practice;
+    S.practice = touch(next(was), Date.now());
+    S.unsynced = noteChange(S.unsynced, was.updated, S.practice.updated, c);
+    undo = undoId ? { was, id: undoId } : null;
     persist();
     sync.savePractice();
   }
+
+  /* Buttons change place when the screen changes. The second tap of a double tap must not press whatever is there now. */
+  const TAP_MS = 600, TAP_PX = 40;
+  let tapped: { x: number; y: number; t: number } | null = null, turned = -Infinity;
+  const noteTap = (e: MouseEvent) => { if (e.detail) tapped = { x: e.clientX, y: e.clientY, t: performance.now() }; };
+  document.addEventListener('click', (e) => {
+    if (!tapped || !e.detail || performance.now() - tapped.t > TAP_MS || Math.hypot(e.clientX - tapped.x, e.clientY - tapped.y) > TAP_PX) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  }, true);
 
   const runMode = (): RunMode => (timeUp(S.session!, Date.now()) ? 'up' : asking ? 'ask' : S.session!.since === null ? 'paused' : 'playing');
   let shownMode: RunMode | null = null;
@@ -260,79 +310,151 @@ export function startApp(): void {
     const c = S.session && cardById(S.session.card);
     if (!c) return;
     const m = runMode(), t = clockText(S.session!, Date.now());
-    if (m !== shownMode) { shownMode = m; bar.innerHTML = runBarHtml(c, m, t); }
+    if (m !== shownMode) {
+      const inBar = bar.contains(document.activeElement);
+      if (m === 'up' && shownMode) { turned = performance.now(); say('That\'s 5 minutes. Keep playing if you like.'); }
+      shownMode = m;
+      bar.innerHTML = runBarHtml(c, m, t);
+      if (inBar) bar.querySelector<HTMLElement>('h2')?.focus({ preventScroll: true });
+    }
     else if ($('#clock').textContent !== t) $('#clock').textContent = t;
   }
+  /** Keeps the timer right when the device's clock is set back while a card runs. */
+  let wall = Date.now(), steady = performance.now();
+  function checkClock() {
+    const w = Date.now(), p = performance.now(), back = p - steady - (w - wall);
+    wall = w;
+    steady = p;
+    if (back > 1000 && S.session) { S.session = clockMoved(S.session, back); persist(); }
+  }
   function tick() {
+    checkClock();
     if (!S.session) return;
     if (!chimed && timeUp(S.session, Date.now())) { chimed = true; audio.chime(); }
     renderRun();
   }
 
   /** Phones dim after a minute without touches, so ask to stay awake while a card runs. Not every browser allows it. */
-  let lock: { release(): Promise<void> } | null = null;
+  interface Lock { release(): Promise<void> }
+  let lock: Lock | null = null;
   async function stayAwake(onNow: boolean) {
     try {
       if (!onNow) { const l = lock; lock = null; await l?.release(); return; }
-      const wl = (navigator as unknown as { wakeLock?: { request(t: 'screen'): Promise<{ release(): Promise<void> }> } }).wakeLock;
+      const wl = (navigator as unknown as { wakeLock?: { request(t: 'screen'): Promise<Lock> } }).wakeLock;
       const l = (await wl?.request('screen')) ?? null;
-      if (S.session) lock = l; else await l?.release();
+      const old = lock;
+      lock = S.session ? l : null;
+      await (S.session ? old : l)?.release();
     } catch { lock = null; }
   }
-  document.addEventListener('visibilitychange', () => { if (S.session && document.visibilityState === 'visible') { tick(); void stayAwake(true); } });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return;
+    sync.retryPractice();
+    if (S.session) { tick(); void stayAwake(true); }
+  });
+  window.addEventListener('online', () => sync.retryPractice());
 
-  /** Puts the player's fretboard aside and loads the running card's setup. */
+  /** Puts the player's fretboard aside and loads the running card's setup, with anything changed since it started. */
   function borrowNeck() {
+    const s = S.session!;
     own = boardOf(S);
-    Object.assign(S, boardFor(cardById(S.session!.card)!, S.practice));
+    Object.assign(S, boardFor(cardById(s.card)!, S.practice), { bpm: s.bpm ?? boardFor(cardById(s.card)!, S.practice).bpm, click: s.click ?? S.click, pad: s.pad ?? S.pad });
   }
+  /** Remembers a change to the running card's sound or tempo, so a reload keeps it. */
+  function keep(c: Pick<Session, 'bpm' | 'click' | 'pad'>) { if (S.session) S.session = { ...S.session, ...c }; }
+  const runText = () => { $('#runtext').innerHTML = runTextHtml(cardById(S.session!.card)!, { start: S.start, span: S.span }); };
+
+  /** Browsers block sound until the page is touched, for example after a reload. Any touch will do, and the page says so. */
+  const quiet = $('#quiet');
+  const showQuiet = () => { quiet.hidden = !S.session || audio.ready; };
+  audio.onchange = showQuiet;
+  const wakeSound = () => { if (S.session && !audio.ready) audio.wake(); };
+  for (const ev of ['pointerup', 'keydown'] as const) document.addEventListener(ev, wakeSound);
+
   /** Shows S.session, either just started or found after a reload. */
   function openRun() {
-    const c = cardById(S.session!.card)!;
+    checkClock();
     borrowNeck();
     readBoard();
     asking = false;
     chimed = timeUp(S.session!, Date.now());
     shownMode = null;
-    $('#runtext').innerHTML = runTextHtml(c);
+    runText();
     show('run');
     renderRun();
     all();
     clearInterval(ticker);
     ticker = setInterval(tick, 250);
     void stayAwake(true);
+    setTimeout(showQuiet, 300);
     bar.querySelector<HTMLElement>('h2')?.focus({ preventScroll: true });
   }
-  /** Ends the running card, gives the neck back, and fills a box unless the session doesn't count. */
-  function endRun(m: Mark | null) {
-    if (!S.session) return;
-    const id = S.session.card, bpm = S.bpm;
+  /** Gives the neck back to the player's own fretboard. */
+  function closeRun() {
+    holding = true;
     if (playing) toggle();
     clearInterval(ticker);
-    void stayAwake(false);
+    ended = S.session;
     S.session = null;
+    void stayAwake(false);
     if (own) Object.assign(S, own);
     own = null;
     readBoard();
     all();
-    if (!m) { undo = null; goHome(); return; }
-    setPractice(record(S.practice, id, m, bpm));
-    goHome(roundDone(S.practice, id) ? 'That counts. All three boxes are full.' : 'That counts.');
+    holding = false;
   }
+  /** Ends the running card and fills a box, unless the session doesn't count. */
+  function endRun(m: Mark | null) {
+    if (!S.session) return;
+    // A tempo still being typed belongs to the card, not to the player's own fretboard.
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    const id = S.session.card, bpm = S.bpm, when = playedFrom(S.session, Date.now());
+    closeRun();
+    if (!m) { undo = null; persist(); goHome(); return; }
+    change((p) => record(p, id, m, bpm, when), { t: 'record', id, m, bpm, ...when }, id);
+    const counted = progressOf(S.practice, id).marks !== progressOf(undo!.was, id).marks;
+    if (!counted) undo = null;
+    goHome(S.practice.retired.includes(id) ? 'You retired this card on another device.' : !counted ? 'Already counted on another device.' : roundDone(S.practice, id) ? 'That counts. All three boxes are full.' : 'That counts.');
+  }
+
+  /** Another tab of this browser saved something: follow its card progress and its timer. */
+  window.addEventListener('storage', (e) => {
+    if (e.key !== STORAGE_KEY) return;
+    const there = loadCards(store);
+    if (!there) return;
+    const news = adopt(there.practice, there.unsynced);
+    if (S.session && !sameSession(S.session, there.session)) { closeRun(); goHome('This card was closed in another tab.'); return; }
+    if (S.session && there.session) {
+      S.session = there.session;
+      if (S.session.since !== null) asking = false;
+      if (S.session.bpm) S.bpm = S.session.bpm;
+      controls();
+      renderRun();
+    } else if (news && screen === 'home') { flash = ''; renderHome(); }
+  });
 
   home.addEventListener('click', (e) => {
     const a = (e.target as Element).closest<HTMLElement>('[data-a]')?.dataset.a, id = S.practice.active[0];
+    if (!a) return;
+    noteTap(e);
     if (a === 'board') { undo = null; show('board'); all(); $('.head h1').focus({ preventScroll: true }); }
     else if (a === 'start' && id) { audio.wake(); undo = null; S.session = newSession(id, Date.now()); openRun(); }
-    else if (a === 'swap') { setPractice(swap(S.practice), false); goHome(); }
-    else if (a === 'retire' && id) { setPractice(retire(S.practice, id)); goHome('Card retired.'); }
-    else if (a === 'repeat' && id) { setPractice(repeat(S.practice, id)); goHome('Three fresh boxes.'); }
-    else if (a === 'restart') { setPractice(restart(S.practice), false); goHome(); }
-    else if (a === 'undo' && undo) { setPractice({ ...undo, updated: S.practice.updated }, false); goHome('Undone.'); }
+    else if (a === 'swap') { change(swap, { t: 'front', id: S.practice.active[1] }); goHome(); }
+    else if (a === 'retire' && id) { change((p) => retire(p, id), { t: 'retire', id }, id); goHome('Card retired.'); }
+    else if (a === 'repeat' && id) { change((p) => repeat(p, id), { t: 'repeat', id }, id); goHome('Three fresh boxes.'); }
+    else if (a === 'restart') { change(restart, { t: 'restart' }); goHome(); }
+    else if (a === 'undo' && undo) {
+      const u = undo;
+      change(() => u.was, { t: 'undo', id: u.id, had: progressOf(S.practice, u.id).marks, to: progressOf(u.was, u.id) });
+      goHome('Undone.');
+    }
   });
   bar.addEventListener('click', (e) => {
     const a = (e.target as Element).closest<HTMLElement>('[data-a]')?.dataset.a, s = S.session;
     if (!a || !s) return;
+    // The timer just ran out and swapped the buttons under the finger.
+    if (performance.now() - turned < TAP_MS) return;
+    noteTap(e);
     audio.wake();
     if (a === 'got') return endRun('g');
     if (a === 'notyet') return endRun('n');
@@ -343,6 +465,15 @@ export function startApp(): void {
     persist();
     renderRun();
     bar.querySelector<HTMLElement>('h2')?.focus({ preventScroll: true });
+  });
+
+  $('#runtext').addEventListener('click', (e) => {
+    const b = (e.target as Element).closest<HTMLElement>('[data-box]');
+    if (!b || !S.session) return;
+    const { o } = cardShapes(cardById(S.session.card)!)[+b.dataset.box!];
+    Object.assign(S, boxOf(o));
+    all();
+    for (const x of document.querySelectorAll('#runtext [data-box]')) x.setAttribute('aria-pressed', String(x === b));
   });
 
   /* ---------- controls ---------- */
@@ -405,6 +536,7 @@ export function startApp(): void {
     n = Math.max(lo, Math.min(hi, Math.round(n)));
     if (S[k] === n) return;
     S[k] = n;
+    if (k === 'bpm') keep({ bpm: n });
     if (k === 'bpb' && beat >= n) beat = 0;
     beats();
     save();
@@ -420,8 +552,8 @@ export function startApp(): void {
     setNum(k, S[k] + +b.dataset.d!);
     $<HTMLInputElement>('#' + k).value = String(S[k]);
   }));
-  on('#click', 'change', (e) => { S.click = (e.target as HTMLInputElement).checked; save(); });
-  on('#pad', 'change', (e) => { S.pad = (e.target as HTMLInputElement).checked; save(); });
+  on('#click', 'change', (e) => { S.click = (e.target as HTMLInputElement).checked; keep({ click: S.click }); save(); });
+  on('#pad', 'change', (e) => { S.pad = (e.target as HTMLInputElement).checked; keep({ pad: S.pad }); save(); });
 
   on('#save', 'click', () => {
     const nameEl = $<HTMLInputElement>('#songName');
@@ -465,6 +597,7 @@ export function startApp(): void {
     else if (e.key === ' ') { e.preventDefault(); toggle(); }
     else if (/^[1-5]$/.test(e.key)) { S.level = +e.key as Level; all(); }
     else if (e.key === 'f' || e.key === 'F') { S.focus = !S.focus; all(); }
+    else if (screen === 'run') return; // the shape picker is hidden, so its keys rest too
     else if (e.key === ']') { e.preventDefault(); shapeStep(1); }
     else if (e.key === '[') { e.preventDefault(); shapeStep(-1); }
   });

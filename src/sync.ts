@@ -1,4 +1,4 @@
-import { cleanPractice, practiceDoc } from './cards';
+import { acknowledge, cleanPractice, inSync, practiceDoc, reconcile } from './cards';
 import { applyPrefs, cleanSong, MIGRATED_KEY, prefsBody, songDoc, songId, type Song, type State } from './state';
 
 /** The slice of the claude.ai artifact database API this app uses. */
@@ -19,12 +19,13 @@ declare global {
   interface Window { claude?: { use(name: 'db'): Promise<Db> } }
 }
 
-export type SyncMode = 'local' | 'loading' | 'slow' | 'ok' | 'err';
+export type SyncMode = 'local' | 'loading' | 'slow' | 'ok' | 'cards' | 'err';
 export const SYNC_TEXT: Record<SyncMode, string> = {
   local: 'Saved in this browser only.',
   loading: 'Connecting to sync…',
   slow: 'Sync is slow to answer. Showing what this browser has.',
   ok: 'Songs, cards and settings sync to your claude.ai account.',
+  cards: 'Cards are not syncing right now. They are saved in this browser.',
   err: 'Sync is unavailable. Saving in this browser only.',
 };
 
@@ -41,12 +42,15 @@ interface Hooks {
   prefs: () => void;
   /** Newer card progress arrived from another device. */
   practice?: () => void;
+  /** The db has this browser's card changes now. */
+  practiceSaved?: () => void;
   store: Pick<Storage, 'getItem' | 'setItem'> | null;
 }
 
 /**
  * Keeps songs (one doc each in "songs"), settings ("prefs/main") and card progress ("prefs/practice") in the artifact db,
  * private to the owner. Card progress has its own live doc so an old tab can't overwrite boxes filled on another device.
+ * The newest copy wins. Changes made before the db answered, or that failed to save, are made again on top of it.
  * Without a db (opened outside claude.ai, or offline) everything stays in localStorage.
  */
 export class Sync {
@@ -54,24 +58,35 @@ export class Sync {
   mode: SyncMode = 'local';
   private prefsFirm = false;
   private practiceFirm = false;
+  /** What to show while cards don't sync although songs do: the last save failed, or the db won't let us listen. */
+  private cardsDown: 'err' | 'cards' | null = null;
+  private cardsWriting = false;
+  private cardsAgain = false;
+  private retries = 0;
+  private retryTimer: ReturnType<typeof setTimeout> | undefined;
   private lastPrefs = '';
   private prefTimer: ReturnType<typeof setTimeout> | undefined;
   private writing = false;
   private again = false;
   private localSongs: Song[];
 
-  constructor(private h: Hooks, private debounceMs = 1500, private slowMs = 10000) {
+  constructor(private h: Hooks, private debounceMs = 1500, private slowMs = 10000, private retryMs = [5000, 15000, 60000]) {
     this.localSongs = h.state().songs.slice();
   }
 
-  private setMode(m: SyncMode) { this.mode = m; this.h.status(m); }
+  private setMode(m: SyncMode) { this.mode = (m === 'ok' && this.cardsDown) || m; this.h.status(this.mode); }
+  private setCards(down: 'err' | 'cards' | null) {
+    const was = this.cardsDown;
+    this.cardsDown = down;
+    if (down !== was && (this.mode === 'ok' || this.mode === was)) this.setMode('ok');
+  }
 
   async start(): Promise<void> {
     let db: Db | null = null;
+    if (window.claude?.use) this.setMode('loading');
     try { db = window.claude?.use ? await window.claude.use('db') : null; } catch { db = null; }
     if (!db) { this.setMode('local'); return; }
     this.db = db;
-    this.setMode('loading');
     const tmr = setTimeout(() => { if (this.mode === 'loading') this.setMode('slow'); }, this.slowMs);
     let songsFirm = false;
     db.collection('songs').onSnapshot((snap) => {
@@ -99,12 +114,15 @@ export class Sync {
     db.doc('prefs/practice').onSnapshot((snap) => {
       if (snap.metadata.fromCache) return;
       const S = this.h.state(), first = !this.practiceFirm;
-      const there = snap.exists ? cleanPractice(snap.data()) : null;
       this.practiceFirm = true;
-      if (there && there.updated > S.practice.updated) { S.practice = there; this.h.practice?.(); }
       // Progress made before sync connected goes up once. Later changes are saved as they happen.
-      else if (first && S.practice.updated > (there?.updated ?? 0)) this.savePractice();
-    }, () => {});
+      if (!snap.exists) { if (first && S.practice.updated > 0) this.savePractice(); return; }
+      const before = S.practice, m = reconcile(before, S.unsynced, cleanPractice(snap.data()), Date.now());
+      S.practice = m.practice;
+      S.unsynced = m.unsynced;
+      if (m.practice !== before) this.h.practice?.(); else this.h.practiceSaved?.();
+      if (m.save && (first || m.practice !== before)) this.savePractice();
+    }, () => this.setCards('cards'));
   }
 
   /** Called after every local change; writes settings once they stop changing. */
@@ -133,8 +151,28 @@ export class Sync {
 
   savePractice(): void {
     if (!this.db || !this.practiceFirm) return;
-    this.db.doc('prefs/practice').set(practiceDoc(this.h.state().practice)).catch(() => this.setMode('err'));
+    clearTimeout(this.retryTimer);
+    if (this.cardsWriting) { this.cardsAgain = true; return; }
+    this.cardsWriting = true;
+    const { practice } = this.h.state();
+    this.db.doc('prefs/practice').set(practiceDoc(practice)).then(() => {
+      const S = this.h.state();
+      S.unsynced = S.practice.updated === practice.updated ? inSync() : acknowledge(S.unsynced, practice.updated);
+      this.retries = 0;
+      this.setCards(null);
+      this.h.practiceSaved?.();
+    }, () => {
+      this.setCards('err');
+      // Try again a few times. After that the next change, or coming back to the page, tries again.
+      const wait = this.retryMs[this.retries++];
+      if (wait !== undefined) this.retryTimer = setTimeout(() => this.savePractice(), wait);
+    }).then(() => {
+      this.cardsWriting = false;
+      if (this.cardsAgain) { this.cardsAgain = false; this.savePractice(); }
+    });
   }
+  /** Back online or back on the page: send card changes that didn't make it. */
+  retryPractice(): void { if (this.cardsDown && this.h.state().unsynced.base !== null) { this.retries = 0; this.savePractice(); } }
 
   saveSong(s: Song): boolean {
     if (!this.db) return false;

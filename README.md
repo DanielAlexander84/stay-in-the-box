@@ -9,7 +9,8 @@ The app opens on one card: a title, what to play, and what counts as a win.
 - **Start** sets up the card's chords, box, level and tempo, and runs a 5-minute timer. Your own fretboard is put aside and comes back when the card ends.
 - **Got it** and **Not yet** both fill one of three boxes. After three, retire the card or do three more.
 - Two cards are active at a time. Swap switches between them, the rest wait in a queue.
-- The tempo you end on is remembered for the next session.
+- Some cards travel up the neck. Tap a shape to move the box there.
+- The tempo you end on is remembered for the next session. Your own tempo, click and pad come back after the card.
 - **Just the fretboard** skips the cards.
 
 The starter deck lives in `DECK` in `src/cards.ts`.
@@ -74,9 +75,9 @@ The music and render modules never touch the DOM or global state. They take plai
 
 ## Storage and sync
 
-Songs and settings are saved in the browser's localStorage. When the page runs as a claude.ai artifact, `window.claude.use('db')` is available and `src/sync.ts` also syncs songs (collection `songs`) and settings (doc `prefs/main`) to the owner's account. Card progress has its own doc, `prefs/practice`. It follows other open devices live, and the newest copy wins. Anywhere else (GitHub Pages, opening the file locally), the page just uses localStorage.
+Songs and settings are saved in the browser's localStorage. When the page runs as a claude.ai artifact, `window.claude.use('db')` is available and `src/sync.ts` also syncs songs (collection `songs`) and settings (doc `prefs/main`) to the owner's account. Card progress has its own doc, `prefs/practice`. It follows other open devices live, and the newest copy wins. Changes made before sync connected, or that failed to save, are kept as a list in the browser and made again on top of the newest copy, so an early tap can't overwrite the account. The card screen says so when cards aren't syncing. Anywhere else (GitHub Pages, opening the file locally), the page just uses localStorage.
 
-While a card runs, saving always writes your own fretboard, never the card's. The running session stays in the browser that started it, so it survives a reload.
+While a card runs, saving always writes your own fretboard, never the card's. The running session stays in the browser that started it, so it survives a reload. Two tabs of one browser share the running card and its boxes.
 
 Chord names like `D/F#` make poor database field names, so shape picks are stored as `[name, shape]` pairs in the database.
 

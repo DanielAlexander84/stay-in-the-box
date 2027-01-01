@@ -4,6 +4,8 @@ import { shapeOptions } from '../../src/music/shapes';
 import { scalePcs } from '../../src/music/theory';
 import { handChain } from '../../src/music/voicing';
 import { handsUi } from '../../src/render/keys';
+import { neckSvg } from '../../src/render/neck';
+import { scalesSvg } from '../../src/render/scales';
 import { panelsHtml, stripHtml } from '../../src/render/panels';
 import { diagramSvg, optionsHtml, shapeNotes, sheetHtml } from '../../src/render/shapes';
 import type { View } from '../../src/render/view';
@@ -79,4 +81,11 @@ describe('handsUi', () => {
     expect(r.text).toBe('Right hand C F A, 2nd inversion, fingers 1 3 5. Left hand F with finger 5. From C: 1 note stays, the rest move 3 half steps in total.');
     expect(r.svg).toContain('>L5</text>');
   });
+});
+
+it('no neck ever draws a shape with a negative size', () => {
+  for (const W of [360, 1200]) for (const neck of [true, false]) for (let pos = 0; pos <= 5; pos++) for (let start = 0; start <= 11; start++) for (const tonic of [0, 4, 7]) {
+    const v = view('G C', { pos, start, tonic, neck });
+    expect(neckSvg(v, W, 260) + scalesSvg(v, W, 240)).not.toMatch(/(width|height|r)="-|NaN/);
+  }
 });
