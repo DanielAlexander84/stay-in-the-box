@@ -1,4 +1,4 @@
-import { expect, FAKE_DB, open, paste, test } from './fixtures';
+import { expect, FAKE_DB, open, paste, test, toBoard } from './fixtures';
 
 test('saves, reloads, loads and deletes a song in this browser', async ({ app }) => {
   await paste(app, 'Am F C G');
@@ -7,6 +7,7 @@ test('saves, reloads, loads and deletes a song in this browser', async ({ app })
   await app.click('#save');
   await expect(app.locator('#songs button[data-load]')).toHaveText(['Practice']);
   await app.reload();
+  await toBoard(app);
   await paste(app, 'E');
   await app.click('#songs button[data-load="0"]');
   await expect(app.locator('#cur')).toHaveText('Am');

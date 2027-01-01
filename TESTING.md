@@ -8,7 +8,7 @@ npm run check   # typecheck, unit tests, build, browser tests
 
 **Unit tests** (`tests/unit/*.test.ts`, Vitest, Node) cover the logic: parsing, music theory, chord shapes, voicing, state sanitising, sync, and the HTML/SVG renderers. They're fast, so most tests should go here.
 
-**Browser tests** (`tests/e2e/*.spec.ts`, Playwright) cover what a player does: paste a chart, step through chords, pick shapes, save songs, play. They run against the built `dist/index.html` at desktop (1400px) and phone (Pixel 7) sizes. Every test fails on any page error or console error.
+**Browser tests** (`tests/e2e/*.spec.ts`, Playwright) cover what a player does: paste a chart, step through chords, pick shapes, save songs, play, and run practice cards. They run against the built `dist/index.html` at desktop (1400px) and phone (Pixel 7) sizes. Every test fails on any page error or console error.
 
 ## Rules for new features
 
@@ -26,12 +26,13 @@ npm run check   # typecheck, unit tests, build, browser tests
   - The `app` fixture opens a fresh page and fails the test on any errors.
   - `paste(page, text)` types a chart into the chords box.
   - `press(page, key)` sends a keyboard shortcut.
+  - The app opens on the practice card. `app` and `open(page)` skip it and land on the fretboard; `openHome(page)` stays on the card; `toBoard(page)` leaves it, for example after a reload.
   - `open(page)` opens the app for tests that need setup first, such as the fake clock or the fake db.
-- `tests/e2e/fake-db.js`: an in-browser fake of `window.claude.use('db')`. Load it with `page.addInitScript({ path: FAKE_DB })`. Seed it by setting `window.__dbSeed` first, and inspect writes in `window.__db`.
+- `tests/e2e/fake-db.js`: an in-browser fake of `window.claude.use('db')`. Load it with `page.addInitScript({ path: FAKE_DB })`. Seed it by setting `window.__dbSeed` first, and inspect writes in `window.__db`. `window.__db.pushPractice(data)` plays the part of another device saving card progress.
 
 ## Timing
 
-The transport uses `setTimeout` and `performance.now()`. Browser tests drive it with `page.clock`, so nothing waits in real time.
+The transport uses `setTimeout` and `performance.now()`. The card timer uses `Date.now()`, so it survives a reload. Browser tests drive both with `page.clock`, so nothing waits in real time. The exceptions are the two sync tests in `cards.spec.ts`, which wait about two seconds for the settings debounce.
 
 ## Using a system Chromium
 

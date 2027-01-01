@@ -1,4 +1,5 @@
 import { Audio } from './audio';
+import { boardFor, cardById, clockText, newSession, pause, record, repeat, restart, resume, retire, roundDone, swap, timeUp, touch, type Mark, type Practice } from './cards';
 import { LEVEL_TEXT, PRESETS } from './content';
 import { $, esc } from './dom';
 import { nextChange, parseChart, type Chord, type Level } from './music/chords';
@@ -9,10 +10,11 @@ import { handChain, type HandShape } from './music/voicing';
 import { KEYS_INTRO, handsUi, tonesKeysSvg } from './render/keys';
 import { neckSvg } from './render/neck';
 import { beatsHtml, panelsHtml, songsHtml, stripHtml } from './render/panels';
+import { homeHtml, runBarHtml, runTextHtml, type RunMode } from './render/practice';
 import { formulasHtml, positionUi, scalesSvg } from './render/scales';
 import { diagramLabel, diagramSvg, optionsHtml, pickFor, shapeNotes, sheetHtml } from './render/shapes';
 import type { View } from './render/view';
-import { loadState, saveState, songId, type LabelMode, type Song, type State } from './state';
+import { boardOf, loadState, saveState, songId, type Board, type LabelMode, type Song, type State } from './state';
 import { Sync, SYNC_TEXT, type SyncMode } from './sync';
 
 const store = (() => { try { return window.localStorage; } catch { return null; } })();
@@ -32,12 +34,20 @@ export function startApp(): void {
   let chainOf: Chord[] | null = null, chain: HandShape[] = [];
   const hands = () => { if (chainOf !== chords) { chainOf = chords; chain = handChain(chords); } return chain; };
 
+  /** The player's own fretboard, put aside while a card uses the neck. Saving always writes this one. */
+  let own: Board | null = null;
+  const saved = (): State => (own ? { ...S, ...own } : S);
+  const persist = () => saveState(store, saved());
+
   const sync = new Sync({
     state: () => S,
+    saved,
     store,
     status: setSyncText,
-    songs: () => { renderSongs(); saveState(store, S); },
-    prefs: () => { $<HTMLTextAreaElement>('#prog').value = S.chordsText; openDetails(); chords = parseChart(S.chordsText); if (S.idx >= chords.length) S.idx = 0; all(); },
+    songs: () => { renderSongs(); persist(); },
+    beforePrefs: () => { if (own) Object.assign(S, own); },
+    prefs: () => { if (own && S.session) borrowNeck(); readBoard(); openDetails(); all(); },
+    practice: () => { undo = null; persist(); if (screen === 'home') renderHome(); },
   });
 
   function setSyncText(m: SyncMode) {
@@ -45,7 +55,13 @@ export function startApp(): void {
     el.className = 'sync' + (m === 'ok' ? ' ok' : m === 'slow' || m === 'err' ? ' warn' : '');
     el.querySelector('span')!.textContent = SYNC_TEXT[m];
   }
-  const save = () => { saveState(store, S); sync.schedulePrefs(); };
+  const save = () => { persist(); sync.schedulePrefs(); };
+  /** Re-read the chart after the whole fretboard setup changed. */
+  function readBoard() {
+    $<HTMLTextAreaElement>('#prog').value = S.chordsText;
+    chords = parseChart(S.chordsText);
+    if (S.idx >= chords.length) S.idx = 0;
+  }
   const openDetails = () => { $<HTMLDetailsElement>('#scl').open = S.scOpen; $<HTMLDetailsElement>('#sheet').open = S.sheetOpen; };
 
   /* ---------- render ---------- */
@@ -207,6 +223,128 @@ export function startApp(): void {
     else if (S.pad) { audio.wake(); audio.pad(cur(), 1.6); }
   }
 
+  /* ---------- practice cards ---------- */
+
+  type Screen = 'home' | 'run' | 'board';
+  let screen: Screen = 'home';
+  let asking = false, chimed = false, flash = '', undo: Practice | null = null;
+  let ticker: ReturnType<typeof setInterval> | undefined;
+  const home = $('#home'), bar = $('#runbar');
+
+  function show(s: Screen) {
+    screen = s;
+    document.body.dataset.screen = s;
+    window.scrollTo(0, 0);
+  }
+  function renderHome() { home.innerHTML = homeHtml(S.practice, flash, !!undo); }
+  /** Opens the card screen. Focus goes to the title so keys and screen readers follow. */
+  function goHome(msg = '') {
+    if (playing) toggle();
+    flash = msg;
+    if (!msg) undo = null;
+    show('home');
+    renderHome();
+    home.querySelector<HTMLElement>('h1')?.focus({ preventScroll: true });
+  }
+  /** Saves a change to the deck and keeps the old version for one undo. */
+  function setPractice(p: Practice, keepUndo = true) {
+    undo = keepUndo ? S.practice : null;
+    S.practice = touch(p, Date.now());
+    persist();
+    sync.savePractice();
+  }
+
+  const runMode = (): RunMode => (timeUp(S.session!, Date.now()) ? 'up' : asking ? 'ask' : S.session!.since === null ? 'paused' : 'playing');
+  let shownMode: RunMode | null = null;
+  function renderRun() {
+    const c = S.session && cardById(S.session.card);
+    if (!c) return;
+    const m = runMode(), t = clockText(S.session!, Date.now());
+    if (m !== shownMode) { shownMode = m; bar.innerHTML = runBarHtml(c, m, t); }
+    else if ($('#clock').textContent !== t) $('#clock').textContent = t;
+  }
+  function tick() {
+    if (!S.session) return;
+    if (!chimed && timeUp(S.session, Date.now())) { chimed = true; audio.chime(); }
+    renderRun();
+  }
+
+  /** Phones dim after a minute without touches, so ask to stay awake while a card runs. Not every browser allows it. */
+  let lock: { release(): Promise<void> } | null = null;
+  async function stayAwake(onNow: boolean) {
+    try {
+      if (!onNow) { const l = lock; lock = null; await l?.release(); return; }
+      const wl = (navigator as unknown as { wakeLock?: { request(t: 'screen'): Promise<{ release(): Promise<void> }> } }).wakeLock;
+      const l = (await wl?.request('screen')) ?? null;
+      if (S.session) lock = l; else await l?.release();
+    } catch { lock = null; }
+  }
+  document.addEventListener('visibilitychange', () => { if (S.session && document.visibilityState === 'visible') { tick(); void stayAwake(true); } });
+
+  /** Puts the player's fretboard aside and loads the running card's setup. */
+  function borrowNeck() {
+    own = boardOf(S);
+    Object.assign(S, boardFor(cardById(S.session!.card)!, S.practice));
+  }
+  /** Shows S.session, either just started or found after a reload. */
+  function openRun() {
+    const c = cardById(S.session!.card)!;
+    borrowNeck();
+    readBoard();
+    asking = false;
+    chimed = timeUp(S.session!, Date.now());
+    shownMode = null;
+    $('#runtext').innerHTML = runTextHtml(c);
+    show('run');
+    renderRun();
+    all();
+    clearInterval(ticker);
+    ticker = setInterval(tick, 250);
+    void stayAwake(true);
+    bar.querySelector<HTMLElement>('h2')?.focus({ preventScroll: true });
+  }
+  /** Ends the running card, gives the neck back, and fills a box unless the session doesn't count. */
+  function endRun(m: Mark | null) {
+    if (!S.session) return;
+    const id = S.session.card, bpm = S.bpm;
+    if (playing) toggle();
+    clearInterval(ticker);
+    void stayAwake(false);
+    S.session = null;
+    if (own) Object.assign(S, own);
+    own = null;
+    readBoard();
+    all();
+    if (!m) { undo = null; goHome(); return; }
+    setPractice(record(S.practice, id, m, bpm));
+    goHome(roundDone(S.practice, id) ? 'That counts. All three boxes are full.' : 'That counts.');
+  }
+
+  home.addEventListener('click', (e) => {
+    const a = (e.target as Element).closest<HTMLElement>('[data-a]')?.dataset.a, id = S.practice.active[0];
+    if (a === 'board') { undo = null; show('board'); all(); $('.head h1').focus({ preventScroll: true }); }
+    else if (a === 'start' && id) { audio.wake(); undo = null; S.session = newSession(id, Date.now()); openRun(); }
+    else if (a === 'swap') { setPractice(swap(S.practice), false); goHome(); }
+    else if (a === 'retire' && id) { setPractice(retire(S.practice, id)); goHome('Card retired.'); }
+    else if (a === 'repeat' && id) { setPractice(repeat(S.practice, id)); goHome('Three fresh boxes.'); }
+    else if (a === 'restart') { setPractice(restart(S.practice), false); goHome(); }
+    else if (a === 'undo' && undo) { setPractice({ ...undo, updated: S.practice.updated }, false); goHome('Undone.'); }
+  });
+  bar.addEventListener('click', (e) => {
+    const a = (e.target as Element).closest<HTMLElement>('[data-a]')?.dataset.a, s = S.session;
+    if (!a || !s) return;
+    audio.wake();
+    if (a === 'got') return endRun('g');
+    if (a === 'notyet') return endRun('n');
+    if (a === 'drop') return endRun(null);
+    if (a === 'pause') S.session = s.since === null ? resume(s, Date.now()) : pause(s, Date.now());
+    if (a === 'finish') { S.session = pause(s, Date.now()); asking = true; }
+    if (a === 'keep') { S.session = resume(s, Date.now()); asking = false; }
+    persist();
+    renderRun();
+    bar.querySelector<HTMLElement>('h2')?.focus({ preventScroll: true });
+  });
+
   /* ---------- controls ---------- */
 
   function setProg(t: string) {
@@ -245,6 +383,7 @@ export function startApp(): void {
   on('#prog', 'input', (e) => { clearTimeout(deb); const t = val(e); deb = setTimeout(() => setProg(t), 200); });
   on('#lv', 'click', (e) => { const b = btn(e); if (b) { S.level = +b.dataset.l! as Level; all(); } });
   on('#focus', 'click', () => { S.focus = !S.focus; all(); });
+  on('#toCards', 'click', () => goHome());
   on('#strip', 'click', (e) => { const b = btn(e); if (b) { S.idx = +b.dataset.i!; go(0); } });
   on('#prev', 'click', () => go(-1));
   on('#next', 'click', () => go(1));
@@ -319,6 +458,7 @@ export function startApp(): void {
   });
 
   document.addEventListener('keydown', (e) => {
+    if (screen === 'home') return;
     if (/^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test((e.target as Element).tagName)) return;
     if (e.key === 'ArrowRight') { e.preventDefault(); go(1); }
     else if (e.key === 'ArrowLeft') { e.preventDefault(); go(-1); }
@@ -357,10 +497,9 @@ export function startApp(): void {
   openDetails();
   on('#scl', 'toggle', (e) => { S.scOpen = (e.target as HTMLDetailsElement).open; save(); if (S.scOpen) drawScales(); });
 
-  $<HTMLTextAreaElement>('#prog').value = S.chordsText;
-  chords = parseChart(S.chordsText);
-  if (S.idx >= chords.length) S.idx = 0;
-  all();
+  readBoard();
+  if (S.session) openRun();
+  else { all(); show('home'); renderHome(); }
   void sync.start();
 }
 

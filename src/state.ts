@@ -1,3 +1,4 @@
+import { cleanPractice, cleanSession, defaultPractice, type Practice, type Session } from './cards';
 import type { Level } from './music/chords';
 import type { ScaleToggles } from './music/scales';
 import { cleanShapes, shapePairs, type ShapeDefault, type ShapePicks } from './music/shapes';
@@ -51,7 +52,16 @@ export interface State {
   shapes: ShapePicks;
   kmode: 'hands' | 'tones';
   sheetOpen: boolean;
+  /** Practice cards: which are active, queued and retired, and their boxes. */
+  practice: Practice;
+  /** The card being played right now. Kept in this browser only. */
+  session: Session | null;
 }
+
+/** The part of the state a practice card borrows while it runs. */
+export const BOARD_KEYS = ['chordsText', 'tonic', 'mode', 'start', 'span', 'level', 'bpm', 'bpb', 'focus', 'idx'] as const;
+export type Board = Pick<State, (typeof BOARD_KEYS)[number]>;
+export const boardOf = (S: State): Board => Object.fromEntries(BOARD_KEYS.map((k) => [k, S[k]])) as unknown as Board;
 
 export const STORAGE_KEY = 'stay-in-the-box-v1';
 export const MIGRATED_KEY = 'stay-in-the-box-migrated-v1';
@@ -60,6 +70,7 @@ export const defaultState = (): State => ({
   chordsText: 'G C', tonic: 7, mode: 'major', start: 2, span: 5, level: 1, labels: 'deg', showNext: true, neck: true,
   bpm: 70, bpb: 4, click: true, pad: true, songs: [], idx: 0, sc: { maj: true, min: true, full: false }, scRoot: 'key',
   scLab: 'deg', scOpen: false, pos: 0, focus: false, shapeDef: 'easy', shapes: {}, kmode: 'hands', sheetOpen: false,
+  practice: defaultPractice(), session: null,
 });
 
 /** Settings that sync between devices. Songs sync separately, one document each. */
@@ -143,6 +154,8 @@ export function loadState(store: KV | null): State {
     applyPrefs(S, d);
     if (Array.isArray(d.songs)) S.songs = d.songs.filter((s) => s && typeof s === 'object').map((s) => cleanSong(String(s.id || songId(String(s.name || ''))), s));
     S.idx = clampInt(d.idx, 0, 10000, 0);
+    S.practice = cleanPractice(d.practice);
+    S.session = cleanSession(d.session, Date.now());
   }
   return S;
 }

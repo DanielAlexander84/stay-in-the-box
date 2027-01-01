@@ -31,6 +31,23 @@ export class Audio {
     o.stop(t + 0.06);
   }
 
+  /** Two soft notes: the card's time is up. */
+  chime(): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    [76, 83].forEach((m, i) => {
+      const t = ctx.currentTime + i * 0.28, o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = 'sine';
+      o.frequency.value = mtof(m);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(0.16, t + 0.03);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 1.4);
+      o.connect(g).connect(ctx.destination);
+      o.start(t);
+      o.stop(t + 1.45);
+    });
+  }
+
   /** Bass root plus the chord tones around E3, held for dur seconds. */
   pad(ch: Chord | null, dur: number): void {
     const ctx = this.ctx;

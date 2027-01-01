@@ -2,6 +2,20 @@
 
 A practice tool for guitar and piano. Paste a song's chords, pick a hand position (the "box") on the guitar neck, and the app shows which notes under your fingers are the root, 3rd, 5th and 7th of each chord as the song moves along.
 
+## Practice cards
+
+The app opens on one card: a title, what to play, and what counts as a win.
+
+- **Start** sets up the card's chords, box, level and tempo, and runs a 5-minute timer. Your own fretboard is put aside and comes back when the card ends.
+- **Got it** and **Not yet** both fill one of three boxes. After three, retire the card or do three more.
+- Two cards are active at a time. Swap switches between them, the rest wait in a queue.
+- The tempo you end on is remembered for the next session.
+- **Just the fretboard** skips the cards.
+
+The starter deck lives in `DECK` in `src/cards.ts`.
+
+## The fretboard
+
 It also shows:
 
 - **Chord shapes for guitar:** the open chord plus up to five movable CAGED shapes per chord, with finger numbers. You can pick a default ("easiest" or "nearest my box") and save a shape per chord with each song.
@@ -37,6 +51,7 @@ index.html            markup
 src/
   main.ts             entry: loads styles, starts the app
   app.ts              controller: state, events, redraw (all()), transport
+  cards.ts            practice cards: the deck, boxes, queue and timer (pure logic)
   state.ts            State type, defaults, sanitising, localStorage
   sync.ts             optional sync through the claude.ai artifact database
   audio.ts            metronome click and chord pad (Web Audio)
@@ -59,7 +74,9 @@ The music and render modules never touch the DOM or global state. They take plai
 
 ## Storage and sync
 
-Songs and settings are saved in the browser's localStorage. When the page runs as a claude.ai artifact, `window.claude.use('db')` is available and `src/sync.ts` also syncs songs (collection `songs`) and settings (doc `prefs/main`) to the owner's account. Anywhere else (GitHub Pages, opening the file locally), the page just uses localStorage.
+Songs and settings are saved in the browser's localStorage. When the page runs as a claude.ai artifact, `window.claude.use('db')` is available and `src/sync.ts` also syncs songs (collection `songs`) and settings (doc `prefs/main`) to the owner's account. Card progress has its own doc, `prefs/practice`. It follows other open devices live, and the newest copy wins. Anywhere else (GitHub Pages, opening the file locally), the page just uses localStorage.
+
+While a card runs, saving always writes your own fretboard, never the card's. The running session stays in the browser that started it, so it survives a reload.
 
 Chord names like `D/F#` make poor database field names, so shape picks are stored as `[name, shape]` pairs in the database.
 
