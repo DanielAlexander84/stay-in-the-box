@@ -3,7 +3,7 @@ import * as C from '../../src/cards';
 import { parseChart } from '../../src/music/chords';
 import { shapeOptions } from '../../src/music/shapes';
 import { OPEN } from '../../src/music/theory';
-import { boxesHtml, cardShapesHtml, homeHtml, runBarHtml } from '../../src/render/practice';
+import { boxesHtml, boxMoves, boxOf, cardShapes, cardShapesHtml, homeHtml, runBarHtml } from '../../src/render/practice';
 import { chord } from './helpers';
 
 const fresh = C.defaultPractice;
@@ -42,6 +42,38 @@ describe('the deck', () => {
     expect(frets('C', 'A@3')).toEqual([-1, 3, 5, 5, 5, 3]);
     expect(frets('F', 'E@1')).toEqual([1, 3, 3, 2, 1, 1]);
   });
+  // What a player sees, written out by hand: fingers low E to high e, 0 = not pressed.
+  it.each([
+    ['e7-f', ['0 2 0 1 0 0 | 0 2 0 1 0 0', '1 3 3 2 1 1 | 1 3 4 2 1 1']],
+    ['e-a-speed', ['3 5 5 4 3 3 | 1 3 4 2 1 1', 'x 3 5 5 5 3 | 0 1 2 3 4 1']],
+    ['triad', ['3 5 5 4 3 3 | 1 3 4 2 1 1', 'x x 5 7 8 7 | 0 0 1 2 4 3', 'x 10 12 12 12 10 | 0 1 2 3 4 1']],
+    ['landing', []],
+    ['c-form', ['x x x 7 8 7 | 0 0 0 1 2 1', 'x 10 9 7 8 7 | 0 4 3 1 2 1']],
+    ['g-form', ['x x 12 12 12 x | 0 0 1 1 1 0', 'x x 12 12 12 15 | 0 0 1 1 1 4']],
+    ['tour', ['3 5 5 4 3 3 | 1 3 4 2 1 1', 'x x 5 7 8 7 | 0 0 1 2 4 3', 'x 10 9 7 8 7 | 0 4 3 1 2 1', 'x 10 12 12 12 10 | 0 1 2 3 4 1', 'x x 12 12 12 15 | 0 0 1 1 1 4']],
+  ])('%s: shows these frets and fingers', (id, want) => {
+    expect(cardShapes(C.cardById(id)!).map(({ o }) => `${o.frets.map((f) => (f < 0 ? 'x' : f)).join(' ')} | ${o.fingers.join(' ')}`)).toEqual(want);
+  });
+  it('cards that say hold and add keep the fingers already down', () => {
+    for (const id of ['c-form', 'g-form']) {
+      const [a, b] = cardShapes(C.cardById(id)!).map((x) => x.o);
+      a.frets.forEach((f, s) => { if (f >= 0) expect([b.frets[s], b.fingers[s]]).toEqual([f, a.fingers[s]]); });
+    }
+  });
+  it('the box holds every shape, or starts on the first one and can follow the rest', () => {
+    for (const c of C.DECK) {
+      const inside = (o: { frets: number[] }, b: { start: number; span: number }) => o.frets.every((f) => f < 0 || (f >= b.start && f < b.start + b.span));
+      const os = cardShapes(c).map((x) => x.o);
+      if (boxMoves(c)) for (const o of os) { expect(inside(o, boxOf(o))).toBe(true); expect(boxOf(o).start + boxOf(o).span - 1).toBeLessThanOrEqual(15); }
+      if (os[0]) expect(inside(os[0], c)).toBe(true);
+      expect(boxMoves(c)).toBe(!os.every((o) => inside(o, c)));
+      expect(cardShapesHtml(c, c).includes('data-box')).toBe(boxMoves(c));
+      expect(cardShapesHtml(c)).not.toContain('data-box');
+    }
+    expect(C.DECK.filter(boxMoves).map((c) => c.id)).toEqual(['triad', 'tour']);
+  });
+  it('the landing card shows only the 3rds', () => expect(C.cardById('landing')).toMatchObject({ level: 1, chords: 'G C' }));
+  it('tempo steps in the texts match the + button', () => { for (const c of C.DECK) expect(c.win).not.toMatch(/add (?!5 )\d+ bpm/); });
   it('has B and E inside the box of the landing card', () => {
     const c = C.cardById('landing')!;
     const inBox = new Set(OPEN.flatMap((o) => Array.from({ length: c.span }, (_, i) => (o + c.start + i) % 12)));

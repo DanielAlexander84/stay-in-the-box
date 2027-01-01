@@ -8,8 +8,11 @@
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 </head>
 <body data-screen="home">
+<p class="sr" id="say" role="status"></p>
 <section id="home" aria-label="Today's card"></section>
+<p class="sync homesync" id="homeSync" hidden><i></i><span></span></p>
 <div class="runbar" id="runbar"></div>
+<p class="quiet" id="quiet" hidden>Sound is off. Tap anywhere to turn it on.</p>
 <section class="runtext" id="runtext" aria-label="Your card"></section>
 <main class="band"><div class="wrap">
   <div class="head">

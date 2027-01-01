@@ -5,6 +5,8 @@ const mtof = (m: number) => 440 * 2 ** ((m - 69) / 12);
 /** Metronome click and a soft chord pad, both made with Web Audio. */
 export class Audio {
   private ctx: AudioContext | null = null;
+  /** Called when the browser turns sound on or off. */
+  onchange: () => void = () => {};
 
   /** Must run from a user gesture the first time. */
   wake(): void {
@@ -12,6 +14,7 @@ export class Audio {
       if (!this.ctx) {
         const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
         this.ctx = new AC();
+        this.ctx.onstatechange = () => this.onchange();
       }
       void this.ctx.resume();
     } catch { this.ctx = null; }
@@ -31,10 +34,19 @@ export class Audio {
     o.stop(t + 0.06);
   }
 
+  /** False until the browser lets the page make sound, for example right after a reload. */
+  get ready(): boolean { return this.ctx?.state === 'running'; }
+
   /** Two soft notes: the card's time is up. */
   chime(): void {
     const ctx = this.ctx;
     if (!ctx) return;
+    if (ctx.state === 'running') { this.ring(ctx); return; }
+    // Waking up can take a moment, for example after the phone was locked. A chime long after the fact would only confuse.
+    const t = performance.now();
+    ctx.resume().then(() => { if (performance.now() - t < 3000) this.ring(ctx); }, () => {});
+  }
+  private ring(ctx: AudioContext): void {
     [76, 83].forEach((m, i) => {
       const t = ctx.currentTime + i * 0.28, o = ctx.createOscillator(), g = ctx.createGain();
       o.type = 'sine';

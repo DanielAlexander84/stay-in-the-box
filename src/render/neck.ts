@@ -13,9 +13,9 @@ export function neckBase(g: NeckGeom, S: Pick<State, 'start' | 'span'>): string 
   const { W, H, from, to, ml, mr, mt, cw, rh, X, Y } = g;
   let h = `<defs><linearGradient id="wd" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#43291e"/><stop offset="1" stop-color="#25160f"/></linearGradient></defs>`;
   h += `<rect x="0" y="0" width="${W}" height="${H}" fill="#2a1913"/><rect x="${ml}" y="${mt - 12}" width="${W - ml - mr}" height="${5 * rh + 24}" fill="url(#wd)"/>`;
-  const bx = ml + (S.start - from) * cw;
-  const bw = Math.min(S.span, to - S.start + 1) * cw;
-  h += `<rect x="${bx + 1}" y="${mt - 14}" width="${bw - 2}" height="${5 * rh + 28}" rx="7" fill="rgba(255,255,255,.08)" stroke="#efe7da" stroke-opacity=".75" stroke-width="1.5"/>`;
+  // The scale reference can show frets that leave part or all of the box out.
+  const a = Math.max(S.start, from), b = Math.min(S.start + S.span - 1, to);
+  if (a <= b) h += `<rect x="${ml + (a - from) * cw + 1}" y="${mt - 14}" width="${(b - a + 1) * cw - 2}" height="${5 * rh + 28}" rx="7" fill="rgba(255,255,255,.08)" stroke="#efe7da" stroke-opacity=".75" stroke-width="1.5"/>`;
   if (from > 0) h += `<line x1="${ml}" x2="${ml}" y1="${mt - 12}" y2="${mt + 5 * rh + 12}" stroke="#a79f93" stroke-width="2"/>`;
   for (let f = from; f <= to; f++) {
     const x = ml + (f - from + 1) * cw;

@@ -1,4 +1,4 @@
-import { cleanPractice, cleanSession, defaultPractice, type Practice, type Session } from './cards';
+import { cleanPractice, cleanSession, cleanUnsynced, defaultPractice, inSync, type Practice, type Session, type Unsynced } from './cards';
 import type { Level } from './music/chords';
 import type { ScaleToggles } from './music/scales';
 import { cleanShapes, shapePairs, type ShapeDefault, type ShapePicks } from './music/shapes';
@@ -54,12 +54,14 @@ export interface State {
   sheetOpen: boolean;
   /** Practice cards: which are active, queued and retired, and their boxes. */
   practice: Practice;
+  /** Card changes the synced copy doesn't have yet. Kept in this browser only. */
+  unsynced: Unsynced;
   /** The card being played right now. Kept in this browser only. */
   session: Session | null;
 }
 
 /** The part of the state a practice card borrows while it runs. */
-export const BOARD_KEYS = ['chordsText', 'tonic', 'mode', 'start', 'span', 'level', 'bpm', 'bpb', 'focus', 'idx'] as const;
+export const BOARD_KEYS = ['chordsText', 'tonic', 'mode', 'start', 'span', 'level', 'bpm', 'bpb', 'focus', 'idx', 'click', 'pad'] as const;
 export type Board = Pick<State, (typeof BOARD_KEYS)[number]>;
 export const boardOf = (S: State): Board => Object.fromEntries(BOARD_KEYS.map((k) => [k, S[k]])) as unknown as Board;
 
@@ -70,7 +72,7 @@ export const defaultState = (): State => ({
   chordsText: 'G C', tonic: 7, mode: 'major', start: 2, span: 5, level: 1, labels: 'deg', showNext: true, neck: true,
   bpm: 70, bpb: 4, click: true, pad: true, songs: [], idx: 0, sc: { maj: true, min: true, full: false }, scRoot: 'key',
   scLab: 'deg', scOpen: false, pos: 0, focus: false, shapeDef: 'easy', shapes: {}, kmode: 'hands', sheetOpen: false,
-  practice: defaultPractice(), session: null,
+  practice: defaultPractice(), unsynced: inSync(), session: null,
 });
 
 /** Settings that sync between devices. Songs sync separately, one document each. */
@@ -155,9 +157,18 @@ export function loadState(store: KV | null): State {
     if (Array.isArray(d.songs)) S.songs = d.songs.filter((s) => s && typeof s === 'object').map((s) => cleanSong(String(s.id || songId(String(s.name || ''))), s));
     S.idx = clampInt(d.idx, 0, 10000, 0);
     S.practice = cleanPractice(d.practice);
+    S.unsynced = cleanUnsynced(d.unsynced);
     S.session = cleanSession(d.session, Date.now());
   }
   return S;
+}
+
+/** The card data another tab of this browser may have saved since. */
+export function loadCards(store: KV | null): Pick<State, 'practice' | 'unsynced' | 'session'> | null {
+  try {
+    const d = JSON.parse(store?.getItem(STORAGE_KEY) || 'null') as Record<string, unknown> | null;
+    return d && typeof d === 'object' ? { practice: cleanPractice(d.practice), unsynced: cleanUnsynced(d.unsynced), session: cleanSession(d.session, Date.now()) } : null;
+  } catch { return null; }
 }
 
 export function saveState(store: KV | null, S: State): void {

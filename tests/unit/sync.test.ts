@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defaultState, MIGRATED_KEY, type State } from '../../src/state';
-import { defaultPractice, record, touch } from '../../src/cards';
+import { defaultPractice, inSync, noteChange, record, touch } from '../../src/cards';
 import { Sync, type SyncMode } from '../../src/sync';
 import { fakeDb } from './fakeDb';
 
@@ -122,6 +122,73 @@ describe('card progress', () => {
     await flush(); await flush();
     expect(set).toHaveBeenCalledOnce();
     expect(modes.at(-1)).toBe('err');
+  });
+});
+
+describe('card saves that fail', () => {
+  const flaky = (fails: number) => {
+    const f = fakeDb({ practice: { updated: 100 } }), doc = f.db.doc;
+    const set = vi.fn(async (d: Record<string, unknown>) => { if (set.mock.calls.length <= fails) throw new Error('offline'); await doc('prefs/practice').set(d); });
+    f.db.doc = (p) => (p === 'prefs/practice' ? { ...doc(p), set } : doc(p));
+    return { f, set };
+  };
+  const start = async (fails: number) => {
+    const { f, set } = flaky(fails), S = defaultState(), { hooks, modes } = setup(f, S);
+    const sync = new Sync(hooks, 5, 50, [10, 10]);
+    await sync.start();
+    await flush(); await flush();
+    const was = S.practice;
+    S.practice = played(500);
+    S.unsynced = noteChange(S.unsynced, was.updated, 500, { t: 'record', id: 'e7-f', m: 'n', bpm: 60, from: 400, at: 500 });
+    sync.savePractice();
+    return { f, set, S, sync, modes };
+  };
+  const played = (n: number) => touch(record(defaultPractice(), 'e7-f', 'n', 60), n);
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  it('tries again, then says all is well', async () => {
+    const { f, set, S, modes } = await start(1);
+    await flush();
+    expect(modes.at(-1)).toBe('err');
+    expect(S.unsynced.ops).toHaveLength(1);
+    await wait(40);
+    expect(set).toHaveBeenCalledTimes(2);
+    expect(f.getPractice()).toMatchObject({ updated: 500 });
+    expect(modes.at(-1)).toBe('ok');
+    expect(S.unsynced).toEqual(inSync());
+  });
+  it('gives up after a few tries, and starts over when asked', async () => {
+    const { f, set, sync } = await start(3);
+    await wait(80);
+    expect(set).toHaveBeenCalledTimes(3);
+    sync.retryPractice();
+    await wait(20);
+    expect(f.getPractice()).toMatchObject({ updated: 500 });
+  });
+  it('a newer copy from another device during a failed save keeps both results', async () => {
+    const { f, S } = await start(1);
+    f.pushPractice({ ...defaultPractice(), progress: [{ id: 'e-a-speed', marks: 'gg', bpm: 90 }], updated: 800 });
+    await wait(40);
+    expect(f.getPractice()).toMatchObject({ progress: expect.arrayContaining([expect.objectContaining({ id: 'e-a-speed', marks: 'gg' }), expect.objectContaining({ id: 'e7-f', marks: 'n' })]) });
+    expect(S.unsynced).toEqual(inSync());
+  });
+  it('says so when only cards cannot sync', async () => {
+    const f = fakeDb(), doc = f.db.doc;
+    f.db.doc = (p) => (p === 'prefs/practice' ? { ...doc(p), onSnapshot: (_cb, err) => queueMicrotask(() => err?.(new Error('denied'))) } : doc(p));
+    const { sync, modes } = setup(f);
+    await sync.start();
+    await flush(); await flush();
+    expect(modes.at(-1)).toBe('cards');
+  });
+  it('a cached copy is not trusted', async () => {
+    const f = fakeDb(), doc = f.db.doc, S = defaultState();
+    f.db.doc = (p) => (p === 'prefs/practice' ? { ...doc(p), onSnapshot: (cb) => cb({ exists: true, data: () => ({ active: ['tour'], updated: 900 }), metadata: { fromCache: true } }) } : doc(p));
+    const { sync } = setup(f, S);
+    await sync.start();
+    sync.savePractice();
+    await flush();
+    expect(S.practice).toEqual(defaultPractice());
+    expect(f.writes.filter((w) => w.path === 'prefs/practice')).toEqual([]);
   });
 });
 

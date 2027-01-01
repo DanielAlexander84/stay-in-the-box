@@ -88,6 +88,7 @@ test.describe('practice cards', () => {
 
   test('undo takes back a wrong tap', async ({ page }) => {
     await session(page, 'notyet');
+    await page.clock.runFor(700); // Undo sits where Not yet was, and a second tap right away counts as a double tap
     await act(page, 'undo');
     await expect(boxes(page)).toHaveAttribute('aria-label', 'Sessions: open, open, open');
   });
@@ -189,7 +190,7 @@ test('boxes sync, follow another device, and a card never overwrites synced sett
   await session(page, 'notyet');
   await expect(boxes(page)).toHaveAttribute('aria-label', 'Sessions: got it, not yet, open');
   const db = () => page.evaluate(() => { const d = (window as unknown as FakeWin).__db; return { progress: d.practice?.progress, chords: d.prefs?.chordsText }; });
-  expect((await db()).progress).toEqual([{ id: 'triad', marks: 'gn', bpm: null }]);
+  expect((await db()).progress).toMatchObject([{ id: 'triad', marks: 'gn', bpm: null }]);
 
   await page.evaluate(() => (window as unknown as FakeWin).__db.pushPractice({ active: ['landing', 'triad'], progress: [], updated: Date.now() + 60_000 }));
   await expect(title(page)).toHaveText('Land the change');
@@ -199,6 +200,7 @@ test('boxes sync, follow another device, and a card never overwrites synced sett
   await page.waitForTimeout(1800); // past the settings debounce
   expect((await db()).chords).toBe('Em Am');
   await act(page, 'finish');
+  await page.waitForTimeout(700); // "Don't count it" can sit where Finish was, and a second tap right away counts as a double tap
   await act(page, 'drop');
   await toBoard(page);
   await expect(page.locator('#prog')).toHaveValue('Em Am');

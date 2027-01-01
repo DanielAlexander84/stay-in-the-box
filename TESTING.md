@@ -32,7 +32,9 @@ npm run check   # typecheck, unit tests, build, browser tests
 
 ## Timing
 
-The transport uses `setTimeout` and `performance.now()`. The card timer uses `Date.now()`, so it survives a reload. Browser tests drive both with `page.clock`, so nothing waits in real time. The exceptions are the two sync tests in `cards.spec.ts`, which wait about two seconds for the settings debounce.
+The transport uses `setTimeout` and `performance.now()`. The card timer uses `Date.now()`, so it survives a reload. Browser tests drive both with `page.clock`, so nothing waits in real time. The exceptions are the two sync tests in `cards.spec.ts`, which wait about two seconds for the settings debounce, and the sync tests in `cards-robust.spec.ts`, which wait for a slow fake db.
+
+The second of two taps on the same spot within 600 ms is ignored, because the buttons change place. Wait 700 ms (`page.clock.runFor(700)`) when a test presses two buttons that share a spot.
 
 ## Using a system Chromium
 
